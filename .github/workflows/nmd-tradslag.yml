@@ -1,0 +1,28 @@
+name: NMD trädslag till COG
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  bygg:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+      - name: Installera GDAL
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq gdal-bin python3-gdal unzip
+      - name: Diskutrymme
+        run: df -h / /mnt
+      - name: Ladda ner NMD2023 trädslag (10 GB)
+        run: |
+          sudo mkdir -p /mnt/nmd && sudo chown $USER /mnt/nmd
+          curl -sSfL --retry 5 -o /mnt/nmd/nmd.zip https://geodata.naturvardsverket.se/nedladdning/marktacke/NMD2023/Tillaggsskikt/NMD2023_Tradslag_v1_2.zip
+          ls -la /mnt/nmd
+      - name: Gör om till COG
+        run: python3 skript/nmd_cog.py /mnt/nmd/nmd.zip /mnt/nmd/ut
+      - name: Publicera som release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view nmd2023-v1-2 >/dev/null 2>&1 || gh release create nmd2023-v1-2 --title "NMD2023 trädslag v1.2 (COG)" --notes "Nationella marktäckedata 2023, tilläggsskikt Trädslag v1.2, Naturvårdsverket (CC0). Omgjord till Cloud Optimized GeoTIFF för Fältstöd. Värde = % krontäckning per trädslag."
+          gh release upload nmd2023-v1-2 /mnt/nmd/ut/* --clobber
