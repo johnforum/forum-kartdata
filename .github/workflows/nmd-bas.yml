@@ -1,0 +1,30 @@
+name: NMD basskikt till COG
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  bygg:
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@v4
+      - name: Installera GDAL
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq gdal-bin python3-gdal unzip
+      - name: Ladda ner NMD2023 basskikt v2.2 (2 GB)
+        run: |
+          sudo mkdir -p /mnt/nmd && sudo chown $USER /mnt/nmd
+          curl -sSfL --retry 5 -o /mnt/nmd/bas.zip https://geodata.naturvardsverket.se/nedladdning/marktacke/NMD2023/Basskikt_v2_x/NMD2023_basskikt_v2_2.zip
+          ls -la /mnt/nmd
+      - name: Packa upp tif och tabell
+        run: cd /mnt/nmd && unzip -o -q bas.zip NMD2023bas_v2_2.tif NMD2023bas_v2_2.tif.vat.dbf NMD2023bas_v2_2.aux && rm bas.zip && ls -la
+      - name: Gör om till COG
+        run: |
+          mkdir -p /mnt/nmd/z && cd /mnt/nmd && zip -0 -q z/bas.zip NMD2023bas_v2_2.tif NMD2023bas_v2_2.tif.vat.dbf NMD2023bas_v2_2.aux && rm NMD2023bas_v2_2.tif
+          python3 $GITHUB_WORKSPACE/skript/nmd_cog.py /mnt/nmd/z/bas.zip /mnt/nmd/ut nmd_bas.json bas=NMD2023bas_v2_2.tif
+      - name: Publicera i samma release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view nmd2023-v1-2 >/dev/null 2>&1 || gh release create nmd2023-v1-2 --title "NMD2023 (COG)" --notes "Nationella marktäckedata 2023, Naturvårdsverket (CC0), omgjord till COG för Fältstöd."
+          gh release upload nmd2023-v1-2 /mnt/nmd/ut/* --clobber

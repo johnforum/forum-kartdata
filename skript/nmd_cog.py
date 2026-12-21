@@ -3,17 +3,20 @@ Varje trädslag delas vid behov i norr-söder-bitar. nmd.json beskriver bitarna.
 import json, math, os, subprocess, sys
 from osgeo import gdal
 
+# Anrop: nmd_cog.py <zip> <utmapp> [manifest.json nyckel=filnamn_i_zip ...]. Utan nycklar: trädslagsskikten.
 ZIP, UT = sys.argv[1], sys.argv[2]
 os.makedirs(UT, exist_ok=True)
-ARTER = ['tall', 'gran', 'contorta', 'lark', 'trivial', 'ekovradel', 'bok']
+MANIFEST = sys.argv[3] if len(sys.argv) > 3 else 'nmd.json'
+EGNA = dict(x.split('=', 1) for x in sys.argv[4:])
+ARTER = list(EGNA) or ['tall', 'gran', 'contorta', 'lark', 'trivial', 'ekovradel', 'bok']
 MAX = 1_900_000_000
 CO = ['-of', 'COG', '-co', 'COMPRESS=DEFLATE', '-co', 'PREDICTOR=2', '-co', 'LEVEL=9',
       '-co', 'BLOCKSIZE=256', '-co', 'OVERVIEWS=NONE', '-co', 'BIGTIFF=YES', '-co', 'NUM_THREADS=ALL_CPUS']
-namn = {a: n for n in subprocess.check_output(['unzip', '-Z1', ZIP], text=True).split('\n')
+namn = EGNA or {a: n for n in subprocess.check_output(['unzip', '-Z1', ZIP], text=True).split('\n')
         for a in ARTER if n.lower() == f'nmd2023_tradslag_{a}_v1_2.tif'}
-man = {'kalla': 'NMD2023 Tilläggsskikt Trädslag v1.2, Naturvårdsverket (CC0)', 'arter': {}}
+man = {'kalla': 'NMD2023, Naturvårdsverket (CC0)', 'arter': {}}
 for a in ARTER:
-    src = f'/mnt/nmd/{a}_src.tif'
+    src = os.path.join(os.path.dirname(ZIP), f'{a}_src.tif')
     print('==', a, namn[a], flush=True)
     with open(src, 'wb') as f:
         subprocess.check_call(['unzip', '-p', ZIP, namn[a]], stdout=f)
@@ -44,8 +47,15 @@ for a in ARTER:
             if f.startswith(f'nmd_{a}'):
                 os.remove(os.path.join(UT, f))
         delar += 1
-    man['arter'][a] = {'nodata': b.GetNoDataValue(), 'bitar': bitar}
+    rat = b.GetDefaultRAT()
+    klasser = {}
+    if rat:
+        cols = [rat.GetNameOfCol(c) for c in range(rat.GetColumnCount())]
+        for i in range(rat.GetRowCount()):
+            rad = {cols[c]: rat.GetValueAsString(i, c) for c in range(len(cols))}
+            klasser[i] = rad
+    man['arter'][a] = {'nodata': b.GetNoDataValue(), 'bitar': bitar, 'klasser': klasser}
     ds = None
     os.remove(src)
-json.dump(man, open(os.path.join(UT, 'nmd.json'), 'w'), ensure_ascii=False, indent=1)
+json.dump(man, open(os.path.join(UT, MANIFEST), 'w'), ensure_ascii=False, indent=1)
 print(json.dumps(man, ensure_ascii=False, indent=1))
