@@ -1,0 +1,33 @@
+name: Topografi 10 vägar – granska filen
+# Visar lager, fält och vägtyper i releasen topo10-vagar (Lantmäteriet Topografi 10, CC BY 4.0). Ändrar inget.
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/**']
+    paths: ['.github/workflows/vagar-inspektera.yml']
+permissions:
+  contents: read
+jobs:
+  granska:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Installera GDAL
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq gdal-bin unzip
+      - name: Hämta och granska
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          set -eu
+          mkdir in && cd in
+          gh release download topo10-vagar -R "$GITHUB_REPOSITORY" || { echo "Releasen topo10-vagar finns inte än"; exit 0; }
+          ls -la
+          for z in *.zip; do [ -f "$z" ] && unzip -o -q "$z"; done
+          find . -name '*.gpkg' | while read g; do
+            echo "=== $g"; ogrinfo -ro -so -q "$g"
+            for l in $(ogrinfo -ro -q "$g" | sed -E 's/^[0-9]+: ([^ ]+).*/\1/'); do
+              echo "--- $l"; ogrinfo -ro -so "$g" "$l" | sed -n '/Feature Count/,$p' | head -40
+              for f in objekttyp objekttypnr vagkategori klass; do
+                ogrinfo -ro -q "$g" -sql "SELECT $f, COUNT(*) AS n FROM \"$l\" GROUP BY $f" 2>/dev/null | grep -E "$f|n \(" | paste - - | head -40 || true
+              done
+            done
+          done
