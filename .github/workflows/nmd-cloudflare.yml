@@ -1,0 +1,62 @@
+name: NMD till Cloudflare
+# Delar releasens NMD-filer i bitar om 2 MiB och laddar upp dem som Workern "faltstod-nmd".
+# Kräver hemligheten CLOUDFLARE_API_TOKEN (mallen "Edit Cloudflare Workers") och CLOUDFLARE_ACCOUNT_ID.
+# Vid push till en claude/-gren görs bara en provkörning (wrangler deploy --dry-run), inget laddas upp.
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/**']
+    paths: ['cloudflare/**', '.github/workflows/nmd-cloudflare.yml']
+permissions:
+  contents: read
+jobs:
+  ladda-upp:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - name: Frigör disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h /
+      - name: Hämta och dela filerna
+        env: { GH_TOKEN: "${{ github.token }}" }
+        working-directory: cloudflare
+        run: |
+          set -euo pipefail
+          mkdir -p bitar dl
+          gh release download nmd2023-v1-2 -R "$GITHUB_REPOSITORY" -p 'nmd*.json' -D bitar
+          echo '{' > storlek.tmp; forst=1
+          for f in $(gh release view nmd2023-v1-2 -R "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' | grep '\.tif$'); do
+            gh release download nmd2023-v1-2 -R "$GITHUB_REPOSITORY" -p "$f" -D dl
+            s=$(stat -c %s "dl/$f"); mkdir -p "bitar/$f"
+            split -b 2097152 -d -a 4 "dl/$f" "bitar/$f/x"
+            for p in bitar/$f/x*; do n=$((10#${p##*/x})); mv "$p" "bitar/$f/$n"; done
+            rm "dl/$f"
+            [ $forst = 1 ] || echo ',' >> storlek.tmp; forst=0; echo "\"$f\": $s" >> storlek.tmp
+            echo "$f: $s byte, $(ls bitar/$f | wc -l) bitar"
+          done
+          echo '}' >> storlek.tmp; tr -d '\n' < storlek.tmp > bitar/storlek.json; rm storlek.tmp; rmdir dl
+          echo "Filer totalt: $(find bitar -type f | wc -l)"; du -sh bitar; df -h /
+      - name: Kontrollera bitarna mot originalet (stickprov)
+        env: { GH_TOKEN: "${{ github.token }}" }
+        working-directory: cloudflare
+        run: |
+          set -euo pipefail
+          f=nmd_trivial.tif; s=$(python3 -c "import json;print(json.load(open('bitar/storlek.json'))['$f'])")
+          u=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/nmd2023-v1-2" -q ".assets[]|select(.name==\"$f\")|.url")
+          a=$(cat bitar/$f/0 bitar/$f/1 bitar/$f/2 | sha256sum)
+          b=$(curl -sL -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/octet-stream' -r 0-6291455 "$u" | sha256sum)
+          echo "$a"; echo "$b"; [ "$a" = "$b" ]
+          t=$(cat bitar/$f/* | wc -c); echo "storlek $s, summa bitar $t"; [ "$s" = "$t" ]
+      - name: Provkör uppladdningen (dry-run)
+        if: github.event_name == 'push'
+        working-directory: cloudflare
+        run: npx --yes wrangler@4 deploy --dry-run --outdir /tmp/ut
+      - name: Ladda upp till Cloudflare
+        if: github.event_name == 'workflow_dispatch'
+        working-directory: cloudflare
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --yes wrangler@4 deploy
