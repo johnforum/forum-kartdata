@@ -1,13 +1,13 @@
 // faltstod-nmd: NMD-filerna (Naturvårdsverket, CC0) som statiska bitar hos Cloudflare.
 // Nås bara från appens Worker (faltstod) via en service binding, aldrig direkt från internet (workers_dev: false).
-// Varje COG ligger som bitar om 2 MiB: bitar/<fil>/<n>. Cloudflares statiska filer svarar inte på Range,
+// Varje COG ligger som bitar om 2 MiB: bitar/<fil>/<n>, som nås på /<fil>/<n> (mappen bitar är roten för de statiska filerna). Cloudflares statiska filer svarar inte på Range,
 // så den här Workern hämtar de bitar som behövs och klipper ut de begärda byten (206 Partial Content).
 const BIT = 2 * 1024 * 1024;
 let storlekar = null; // { fil: byte }
 
 async function storlek(env, fil) {
   if (!storlekar) {
-    const r = await env.ASSETS.fetch('https://nmd/bitar/storlek.json');
+    const r = await env.ASSETS.fetch('https://nmd/storlek.json');
     if (!r.ok) throw new Error('storlek.json saknas (' + r.status + ')');
     storlekar = await r.json();
   }
@@ -15,7 +15,7 @@ async function storlek(env, fil) {
 }
 
 async function bit(env, fil, n) {
-  const r = await env.ASSETS.fetch('https://nmd/bitar/' + fil + '/' + n);
+  const r = await env.ASSETS.fetch('https://nmd/' + fil + '/' + n);
   if (!r.ok) throw new Error('bit ' + fil + '/' + n + ' saknas (' + r.status + ')');
   return new Uint8Array(await r.arrayBuffer());
 }
@@ -28,7 +28,7 @@ export default {
     if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Bara GET', { status: 405 });
     try {
       if (fil.endsWith('.json')) {
-        const r = await env.ASSETS.fetch('https://nmd/bitar/' + fil);
+        const r = await env.ASSETS.fetch('https://nmd/' + fil);
         if (!r.ok) return new Response('Saknas', { status: 404 });
         return new Response(request.method === 'HEAD' ? null : r.body, { headers: { 'content-type': 'application/json; charset=utf-8' } });
       }
